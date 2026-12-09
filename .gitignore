@@ -1,0 +1,20 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# LaTeX intermediate files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.synctex.gz
+
+# Local scratch, raw LLM audit JSONs, and companion local app
+/collab_session_1.json
+/Ideario.txt
+/pqc_messenger_app/
+/scripts/
+/web/
+paper/peer_review_freellmapi.json
+paper/cryptanalysis_audit.json
+paper/PUBLICATION_KIT/

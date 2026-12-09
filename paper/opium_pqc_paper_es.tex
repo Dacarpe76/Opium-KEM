@@ -1,0 +1,256 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\geometry{margin=2.35cm}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=teal!70!black,
+  urlcolor=blue!70!black
+}
+
+\newtheorem{definicion}{Definición}
+\newtheorem{teorema}{Teorema}
+\newtheorem{proposicion}{Proposición}
+
+\title{\textbf{Opium-KEM: Una Arquitectura Exploratoria Post-Cuántica Híbrida, Cripto-Ágil y con Modelo de Compresión para Transmisión}\\[4pt]
+\large\textit{Nota Técnica Humilde e Invitación Abierta a Estudiar su Viabilidad}}
+
+\author{
+  Daniel Carballa Peón\thanks{Copyright \copyright{} 2026 Daniel Carballa Peón. Obra bajo licencia Creative Commons Reconocimiento 4.0 Internacional (\href{https://creativecommons.org/licenses/by/4.0/deed.es}{CC BY 4.0}). Se permite su uso, difusión y adaptación citando expresamente al autor.} \\
+  \small Investigación Independiente en Criptografía y Matemáticas
+}
+
+\date{Diciembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+La transición hacia la criptografía post-cuántica (PQC) ha cobrado una urgencia renovada tras los avances recientes en criptoanálisis asistido por inteligencia artificial. En particular, la publicación en noviembre de 2026 de algoritmos cuánticos cuasi-polinómicos asintóticos (``galácticos'') verificados en Lean~4 contra retículos estructurados sobre anillos ciclotómicos potencia de dos ---aunque no supone ninguna amenaza práctica conocida para estándares desplegados como ML-KEM hoy ($>2^{1000}$ operaciones cuánticas según el \emph{Cryptography Incident Review Group})--- recuerda dos principios prudentes de ingeniería: evitar depender de una única hipótesis algebraica y diseñar protocolos con \emph{cripto-agilidad} explícita.
+
+Esta nota no pretende haber inventado un nuevo problema matemático duro ni presentarse como una librería certificada para producción. Al contrario, se ofrece con humildad como una \textbf{invitación abierta a estudiar la viabilidad práctica} de \textbf{Opium-KEM}: una arquitectura de referencia auditable escrita desde cero en Rust que combina familias criptográficas ya estudiadas bajo un combinador IND-CCA2 cripto-ágil (\texttt{suite\_id}). En primer lugar, como caso preventivo, documentamos una ruptura clásica en $O(\log p)$ ($862{,}5\,\mu\text{s}$ sobre $p = 2^{127}-1$) de una propuesta inicial basada en el grupo de Heisenberg $H_3(\mathbb{Z}_p)$. En segundo lugar, implementamos y comparamos cuatro familias post-cuánticas independientes: \textbf{Module-LWE} (ML-KEM-512), \textbf{Plain-LWE} sin estructura (FrodoKEM-640 con su tabla CDT gaussiana oficial en tiempo constante, $\sigma = 2{,}8$), códigos binarios \textbf{QC-MDPC} (BIKE Nivel~1), isogenias \textbf{CSIDH-512} y firmas \textbf{Merkle-WOTS+} basadas únicamente en \texttt{SHA3-256}, junto con \textbf{X25519}. En tercer lugar, para hacer viable la transmisión de cabeceras híbridas de varios kilobytes en redes reales, detallamos un \textbf{modelo de compresión y reducción de tamaño en tres capas}: un Ratchet Simétrico Post-Cuántico (ahorro del $-98{,}3\%$ al $-99{,}6\%$ en cabecera), empaquetado binario sin doble inflación Base64 y compresión \texttt{zlib} en RAM previa al cifrado con relleno a bloques de $64$\,B. Por último, compartimos con transparencia los fallos que detectamos en nuestras propias auditorías ---incluidas una fuga temporal en QC-MDPC ($0{,}60\times \to 0{,}99\times$) y una infraestimación inicial del ruido en \texttt{Plain-LWE} ($\mathrm{CBD}_3 \to \text{CDT Frodo-640}$)--- e invitamos a la comunidad a examinar su viabilidad y mejorar sus limitaciones abiertas.
+\end{abstract}
+
+\noindent\textbf{Palabras clave:} Criptografía Post-Cuántica, Cripto-Agilidad, Combinador KEM Híbrido, Module-LWE, Plain-LWE (FrodoKEM), QC-MDPC, Ratchet Simétrico, Compresión de Transmisión, IND-CCA2, Estudio de Viabilidad.
+
+% ============================================================================
+\section{Introducción, Contexto y Propósito Humilde}
+% ============================================================================
+
+La criptografía asimétrica clásica (RSA, Diffie--Hellman y curvas elípticas) descansa sobre problemas reducibles al \emph{Problema del Subgrupo Oculto (HSP) abeliano}, vulnerables en tiempo polinómico $O((\log N)^3)$ al algoritmo cuántico de Shor~\cite{shor1994}. Por su parte, el algoritmo de Grover~\cite{grover1996} ofrece una aceleración cuadrática $O(\sqrt{N})$, por lo que las claves simétricas y funciones hash de 256 bits conservan $\ge 128$ bits de seguridad post-cuántica.
+
+Aunque la estandarización de ML-KEM (NIST FIPS~203)~\cite{fips203} representa un hito esencial, dos acontecimientos recientes de finales de 2026 invitan a explorar diseños prudentes y diversificados:
+\begin{enumerate}
+  \item \textbf{Resultados asintóticos sobre retículos estructurados (noviembre de 2026):} cuatro artículos verificados en Lean~4~\cite{anthropic2026} describieron un algoritmo cuántico ``galáctico'' cuasi-polinómico que explota la estructura de anillos ciclotómicos potencia de dos en retículos de módulo e ideales, reforzando a la vez las reducciones teóricas para retículos \emph{no estructurados}. La evaluación del CIRG confirmó que ML-KEM sigue siendo seguro frente a todos los ataques prácticos conocidos hoy ($>2^{1000}$ operaciones cuánticas). No obstante, la seguridad actual no garantiza inmunidad eterna ante futuros avances algorítmicos, lo que aconseja diversificar familias matemáticas.
+  \item \textbf{Recomendaciones de cripto-agilidad (diciembre de 2026):} agencias como la NSA/CISA y organismos europeos (incluido el CCN en España) han reiterado la necesidad de construir sistemas \emph{cripto-ágiles} capaces de combinar o sustituir familias sin rediseñar el protocolo.
+\end{enumerate}
+
+\paragraph{Una invitación a estudiar viabilidad, no una pretensión de novedad.}
+No afirmamos haber descubierto un nuevo problema matemático duro ni competir con librerías maduras de producción como \texttt{liboqs}. Nuestro propósito es sencillo y honesto: compartir un prototipo verificable en Rust (\textbf{Opium-KEM}) junto con su modelo de compresión y transmisión, e \textbf{invitar a investigadores, estudiantes e ingenieros a evaluar si la criptografía híbrida multifamilia ---incluyendo \texttt{Plain-LWE} sin estructura--- resulta viable en comunicaciones cotidianas}.
+
+% ============================================================================
+\section{Un Caso Preventivo: Ruptura Clásica de $H_3(\mathbb{Z}_p)$}
+% ============================================================================
+
+Al buscar alternativas a los grupos abelianos, resulta fácil suponer que cualquier grupo matricial no abeliano aporta resistencia post-cuántica. Documentamos brevemente por qué una exploración inicial basada en el grupo de Heisenberg $H_3(\mathbb{Z}_p)$ se rompe incluso clásicamente.
+
+\begin{definicion}[Grupo de Heisenberg $H_3(\mathbb{Z}_p)$]
+Está formado por las matrices triangulares superiores unitarias $3\times 3$ sobre $\mathbb{Z}_p$, $M(x,y,z)$, con producto
+\[
+  M(x_1,y_1,z_1)\cdot M(x_2,y_2,z_2) = M\!\left(x_1+x_2,\; y_1+y_2,\; z_1+z_2+x_1 y_2\right) \pmod p.
+\]
+\end{definicion}
+
+\begin{proposicion}[Ruptura clásica en $O(\log p)$]
+Dados un generador no identidad $g = M(x,y,z) \in H_3(\mathbb{Z}_p)$ y $h = g^k = M(h_x, h_y, h_z)$, el exponente secreto $k \in \mathbb{Z}_p$ se recupera clásicamente en $O(\log p)$ operaciones.
+\end{proposicion}
+
+\begin{proof}
+Al ser $H_3(\mathbb{Z}_p)$ nilpotente de clase~2, por inducción se cumple:
+\[
+  M(x,y,z)^k = M\!\left(kx,\; ky,\; kz + \frac{k(k-1)}{2}xy\right) \pmod p.
+\]
+Si $x \not\equiv 0 \pmod p$, entonces $k \equiv h_x \cdot x^{-1} \pmod p$. Si $x \equiv 0 \pmod p$ pero $y \not\equiv 0 \pmod p$, entonces $k \equiv h_y \cdot y^{-1} \pmod p$. Finalmente, si $x \equiv y \equiv 0 \pmod p$ (centro de $H_3$), entonces $xy \equiv 0$ y $z \not\equiv 0 \pmod p$, dando $k \equiv h_z \cdot z^{-1} \pmod p$. En todos los casos basta una inversión modular mediante el algoritmo de Euclides extendido en $O(\log p)$.
+\end{proof}
+
+En nuestra prueba en Rust sobre $p = 2^{127}-1$, un secreto de 126 bits se recupera en \textbf{$862{,}5\,\mu\text{s}$}. De modo análogo, invariantes topológicos no inyectivos (homología persistente) no definen una trampilla única de descifrado. La defensa en profundidad debe apoyar sus capas únicamente en problemas ampliamente estudiados.
+
+% ============================================================================
+\section{Pilares Matemáticos Independientes y Cripto-Agilidad}
+% ============================================================================
+
+Opium-KEM incorpora \textbf{cripto-agilidad} explícita mediante un byte \texttt{suite\_id} autenticado:
+\begin{itemize}
+  \item \textbf{Suite \texttt{0x01} (Híbrido Estándar):} \texttt{X25519 + Module-LWE (ML-KEM-512) + QC-MDPC (BIKE-L1)}.
+  \item \textbf{Suite \texttt{0x02} (Híbrido Sin Retículo Estructurado):} \texttt{X25519 + Plain-LWE (Frodo-640) + QC-MDPC (BIKE-L1)}, prescindiendo por completo de anillos ciclotómicos.
+  \item \textbf{Suite \texttt{0x03} (Triple PQC con Isogenias):} \texttt{Module-LWE + QC-MDPC + CSIDH-512}.
+\end{itemize}
+
+\subsection{Retículos Estructurados frente a No Estructurados}
+\begin{itemize}
+  \item \textbf{Module-LWE (ML-KEM-512~\cite{fips203,langlois2015}):} opera sobre el anillo ciclotómico $R_q = \mathbb{Z}_{3329}[x]/(x^{256}+1)$ con rango $k=2$ (dimensión $512$) y ruido $\mathrm{CBD}_{\eta_1=3}$, $\mathrm{CBD}_{\eta_2=2}$. Ofrece claves muy compactas ($800$\,B) y latencias inferiores al milisegundo.
+  \item \textbf{Plain-LWE (FrodoKEM-640~\cite{bos2016}):} sustituye el anillo polinómico por una matriz plana aleatoria $\mathbf{A} \in \mathbb{Z}_{32768}^{640\times 640}$ expandida fila a fila desde una semilla de 16 bytes con \texttt{SHAKE128}, calculando $\mathbf{B} = \mathbf{A}\mathbf{S} + \mathbf{E} \pmod{2^{15}}$ ($\bar{n}=8$). Tras una auditoría de código multi-LLM que detectó que nuestra primera elección de ruido $\mathrm{CBD}_3$ ($\sigma \approx 1{,}225$) reducía la dureza LWE pese a tener DFR nulo, actualizamos \texttt{kem\_plain\_lwe.rs} a la tabla CDT gaussiana discreta oficial de FrodoKEM-640 en tiempo constante ($\sigma = 2{,}8$, soporte $[-12, 12]$, $\mathrm{DFR} \approx 2^{-138{,}7}$, Nivel~1 NIST). Al carecer de anillo o ideal, queda fuera de los ataques sobre retículos ciclotómicos~\cite{anthropic2026}, a cambio de claves ($9616$\,B) y ciphertexts ($9720$\,B) más grandes.
+\end{itemize}
+
+\subsection{Códigos QC-MDPC, Respaldo Clásico, Isogenias y Firmas Hash}
+\begin{itemize}
+  \item \textbf{QC-MDPC (BIKE Nivel~1~\cite{bike2024}):} sobre $\mathcal{R} = \mathbb{F}_2[x]/(x^{12323}-1)$ ($d=71$, $t=134$), apoyado en la decodificación de síndromes NP-completa~\cite{berlekamp1978}, independiente de la geometría de retículos, con decodificador BGF paralelo fijo de 5 iteraciones.
+  \item \textbf{X25519 endurecido~\cite{bernstein2006}:} respaldo clásico de $32$\,B con detección en tiempo constante de puntos de orden bajo ($0^{256}$) y rechazo implícito secreto.
+  \item \textbf{CSIDH-512~\cite{castryck2018}:} acción conmutativa sobre curvas supersingulares con fórmulas de Costello--Hisil~\cite{costello2017} y Meyer--Reith~\cite{meyer2018} ($64$\,B).
+  \item \textbf{Merkle-WOTS+~\cite{hulsing2013}:} autenticación de remitente basada exclusivamente en \texttt{SHA3-256} ($w=16$, $67$ cadenas, altura $H=6$).
+\end{itemize}
+
+% ============================================================================
+\section{Combinador IND-CCA2 y Vinculación Uniforme de \texttt{suite\_id}}
+% ============================================================================
+
+Cada KEM post-cuántico aplica la transformación Fujisaki--Okamoto con rechazo implícito ($\mathrm{FO}^{\not\perp}$)~\cite{fujisaki1999,hhk2017} en tiempo constante (\texttt{subtle}). Tras combinar los secretos y ciphertexts internos junto al resumen de clave pública $h_{pk}$, el envoltorio cripto-ágil vincula uniformemente \texttt{suite\_id} en \emph{todas} las suites $\text{sid} \in \{\texttt{0x01}, \texttt{0x02}, \texttt{0x03}\}$:
+\[
+  K = \mathrm{SHA3\text{-}256}\!\left(\texttt{OPIUM-AGILE-KEM-V1} \parallel \text{sid} \parallel ss_{\mathrm{inner}} \parallel h_{pk}\right),
+\]
+donde $ss_{\mathrm{inner}} = \mathrm{SHA3\text{-}256}(\text{dom}_{\text{sid}} \parallel ss_1 \parallel ss_2 \parallel ss_3 \parallel ct_1 \parallel ct_2 \parallel ct_3 \parallel h_{pk})$.
+
+\begin{teorema}[Preservación IND-CCA2 y resistencia a degradación~\cite{giacon2018,hhk2017}]
+Modelando \texttt{SHA3-256} como oráculo aleatorio cuántico (QROM) o Split-Key PRF, si al menos uno de los KEM componentes de la suite $\text{sid}$ es IND-CCA2 seguro frente a un adversario cuántico polinómico (QPT) $\mathcal{A}$, entonces Opium-KEM es IND-CCA2 seguro frente a $\mathcal{A}$ y resiste intentos de degradación (\emph{downgrade}) o sustitución de \texttt{suite\_id}.
+\end{teorema}
+
+\paragraph{Esbozo de reducción.}
+Por Hofheinz, H\"ovelmanns y Kiltz~\cite{hhk2017}, cada componente PQC envuelto en $\mathrm{FO}^{\not\perp}$ conserva seguridad IND-CCA2 en el modelo QROM con rechazo implícito pseudoaleatorio. Siguiendo a Giacon, Heuer y Poettering~\cite{giacon2018}, al introducir todos los secretos parciales, los tres ciphertexts y $h_{pk}$ en $ss_{\mathrm{inner}}$, cualquier alteración de un componente $ct_j$ fuerza una consulta distinta al oráculo aleatorio, y si al menos un componente $i^*$ es IND-CCA2 seguro, $ss_{i^*}$ preserva su min-entropía aunque el resto caiga por completo. Al comprobar $\text{sid}$ en \texttt{AgileOpiumKem::decaps} y volver a autenticarlo en $K$, cualquier cambio de suite produce un error inmediato o una clave independiente rechazada por ChaCha20-Poly1305.
+
+% ============================================================================
+\section{Modelo de Compresión y Reducción de Tamaño para Transmisión}
+% ============================================================================
+
+Una de las mayores barreras prácticas para adoptar KEMs híbridos ---y en especial \texttt{Plain-LWE} no estructurado (Suite~\texttt{0x02}, con $11{,}325$\,B por ciphertext)--- es el sobrecoste de ancho de banda en redes móviles o con límites por paquete. Además, \emph{un texto ya cifrado no puede comprimirse}: nuestras pruebas confirman una entropía de Shannon de $7{,}9966$ bits/byte (casi el máximo teórico de $8{,}0$). Para hacer viable la transmisión, Opium-KEM emplea un modelo de reducción de tamaño en tres capas aplicado estrictamente \emph{antes} del cifrado AEAD:
+
+\begin{enumerate}
+  \item \textbf{Capa 1 --- Ratchet Simétrico Post-Cuántico (Amortización de Cabecera):}
+  El mensaje $0$ ejecuta el apretón de manos híbrido completo (paquete \texttt{0x01}) para establecer la clave de cadena $CK_0$ de 256 bits. Los mensajes intermedios $i \in \{1,\dots,19\}$ (paquete \texttt{0x02}) derivan claves efímeras $K_i = \mathrm{SHA3\text{-}256}(\text{dom}_{\mathrm{msg}} \parallel CK_i \parallel \text{sesión} \parallel i)$, avanzan $CK_{i+1} = \mathrm{SHA3\text{-}256}(\text{dom}_{\mathrm{step}} \parallel CK_i)$ y borran $CK_i$ de memoria con \texttt{zeroize} (\emph{Forward Secrecy}). Cada $20$ mensajes se renueva el intercambio PQC completo (\emph{Post-Compromise Security}). Así, el sobrecoste criptográfico por mensaje baja de $2401$\,B (Suite~\texttt{0x01}) o $11{,}353$\,B (Suite~\texttt{0x02}) a solo \textbf{$41$\,B} ($-98{,}3\%$ y $-99{,}6\%$).
+  \item \textbf{Capa 2 --- Empaquetado Binario Compacto (Sin Doble Base64):}
+  En lugar de anidar adjuntos en Base64 dentro de sobres JSON (lo que infla el tamaño entre $+33\%$ y $+77\%$), cada carga útil se serializa en memoria en un marco binario compacto (\texttt{1\,B} tipo + \texttt{2\,B} longitud de nombre + nombre + bytes crudos) antes del cifrado AEAD.
+  \item \textbf{Capa 3 --- Compresión \texttt{zlib} en RAM + Relleno a Bloques de 64 Bytes:}
+  En textos largos ($>128$\,B), se aplica compresión \texttt{zlib} únicamente en memoria RAM \emph{antes} de cifrar; los formatos multimedia ya comprimidos (audio AAC, vídeo MP4) omiten \texttt{zlib} automáticamente para evitar expansión y consumo de CPU. Para dificultar el análisis de tráfico por longitud, todo texto comprimido se rellena de forma determinista hasta el siguiente múltiplo de $64$\,B antes de aplicar ChaCha20-Poly1305.
+\end{enumerate}
+
+\paragraph{Advertencia honesta sobre ataques de compresión.}
+El relleno a bloques de $64$\,B reduce notablemente la fuga de longitud en mensajería cotidiana donde cada usuario redacta sus propios mensajes. Sin embargo, en escenarios donde un adversario pueda inyectar prefijos elegidos junto a un secreto en el mismo flujo comprimido (modelo clásico CRIME/BREACH), la compresión \emph{debe desactivarse por completo}. La cabecera binaria reserva un bit de control para desactivar \texttt{zlib} mensaje a mensaje.
+
+\begin{table}[h]
+\centering
+\caption{Reducción real de tamaño en transmisión con el modelo de tres capas (Suite~\texttt{0x01} base frente a Ratchet + Empaquetado Binario + \texttt{zlib} en RAM + relleno 64\,B).}
+\label{tab:compresion_es}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Escenario de transmisión} & \textbf{Híbrido simple (v1)} & \textbf{Modelo Opium (v2)} & \textbf{Ahorro} \\
+\midrule
+Texto corto (``Hola'', mensaje $i \ge 1$) & $3{,}250$\,B & $105$\,B & $\mathbf{-96{,}8\%}$ \\
+Sesión de 20 textos cortos (incl.\ 1 handshake completo) & $65{,}0$\,KB & $4{,}47$\,KB & $\mathbf{-93{,}1\%}$ \\
+Texto largo ($4{,}000$\,B, \texttt{zlib} en RAM + relleno 64\,B) & $8{,}420$\,B & $\approx 1{,}440$\,B & $\mathbf{-82{,}9\%}$ \\
+Nota de voz AAC ($100$\,KB, binario sin doble Base64) & $138{,}7$\,KB & $100{,}1$\,KB & $\mathbf{-27{,}8\%}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+% ============================================================================
+\section{Benchmarks Experimentales y Auditorías de Seguridad}
+% ============================================================================
+
+Todas las mediciones se ejecutaron en Rust~1.93.0 (\texttt{--release}, LTO) sobre un procesador \textbf{Intel Core i5-1135G7 @ 2{,}40\,GHz} (Linux x86\_64), reportando \textbf{media $\pm$ desviación estándar} sobre $N = 20$ ejecuciones ($N = 5$ para CSIDH-512 y Suite~\texttt{0x03}). Los $21$ tests unitarios y de auditoría pasan sin errores.
+
+\begin{table}[h]
+\centering
+\caption{Tamaños y latencias medidas (media $\pm$ desv.\ estándar, $N=20$; $N=5$ en CSIDH/Suite~\texttt{0x03}) en Intel i5-1135G7, Rust~1.93.0 \texttt{--release}.}
+\label{tab:bench_es}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Primitiva / Suite} & \textbf{PK (B)} & \textbf{CT / Sig (B)} & \textbf{KeyGen} & \textbf{Enc / Firmar} & \textbf{Dec / Verif.} \\
+\midrule
+Heisenberg $H_3(\mathbb{Z}_p)$ (refutado) & --- & --- & --- & --- & $862{,}5\,\mu\text{s}$ (roto) \\
+X25519 (Clásico ECC) & $32$ & $32$ & $28{,}5 \pm 0{,}1\,\mu\text{s}$ & $85{,}2 \pm 11{,}1\,\mu\text{s}$ & $64{,}4 \pm 8{,}1\,\mu\text{s}$ \\
+Module-LWE (ML-KEM-512) & $800$ & $768$ & $215{,}2 \pm 13{,}1\,\mu\text{s}$ & $315{,}7 \pm 20{,}4\,\mu\text{s}$ & $421{,}6 \pm 28{,}5\,\mu\text{s}$ \\
+Plain-LWE (Frodo-640 CDT, $\sigma=2{,}8$) & $9616$ & $9720$ & $2{,}76 \pm 0{,}25\,\text{ms}$ & $2{,}99 \pm 0{,}30\,\text{ms}$ & $2{,}72 \pm 0{,}17\,\text{ms}$ \\
+QC-MDPC (BIKE-L1, códigos) & $1541$ & $1573$ & $4{,}81 \pm 0{,}18\,\text{ms}$ & $44{,}1 \pm 4{,}4\,\mu\text{s}$ & $894{,}1 \pm 60{,}6\,\mu\text{s}$ \\
+CSIDH-512 (Isogenias) & $64$ & $64$ & $236{,}93 \pm 16{,}91\,\text{ms}$ & $475{,}12 \pm 39{,}45\,\text{ms}$ & $249{,}60 \pm 5{,}90\,\text{ms}$ \\
+Merkle-WOTS+ (Firma Hash) & $64$ & $2340$ & $27{,}76 \pm 0{,}77\,\text{ms}$ & $243{,}8 \pm 21{,}2\,\mu\text{s}$ & $257{,}0 \pm 7{,}9\,\mu\text{s}$ \\
+\midrule
+\textbf{Suite \texttt{0x01}: X25519 + MLWE + QC-MDPC} & $\mathbf{2373}$ & $\mathbf{2373}$ & $\mathbf{5{,}18 \pm 0{,}28\,\text{ms}}$ & $\mathbf{425{,}6 \pm 18{,}8\,\mu\text{s}}$ & $\mathbf{1{,}40 \pm 0{,}07\,\text{ms}}$ \\
+\textbf{Suite \texttt{0x02}: X25519 + PlainLWE + QC-MDPC} & $\mathbf{11189}$ & $\mathbf{11325}$ & $\mathbf{8{,}67 \pm 2{,}07\,\text{ms}}$ & $\mathbf{2{,}80 \pm 0{,}16\,\text{ms}}$ & $\mathbf{3{,}75 \pm 0{,}31\,\text{ms}}$ \\
+Suite \texttt{0x03}: MLWE + QC-MDPC + CSIDH-512 & $2405$ & $2405$ & $229{,}75 \pm 10{,}64\,\text{ms}$ & $469{,}12 \pm 43{,}52\,\text{ms}$ & $215{,}62 \pm 14{,}37\,\text{ms}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Resumen de la auditoría Red-Team y revisión de código (\texttt{tests/security\_audit.rs}).}
+\label{tab:audit_es}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lll}
+\toprule
+\textbf{Prueba de auditoría} & \textbf{Resultado medido / Mitigación} & \textbf{Estado} \\
+\midrule
+1. Maleabilidad bit-flip (10 zonas + truncado + ceros) & $100\%$ rechazado ($0$ falsos positivos) & Pasa \\
+2. Indistinguibilidad IND-CPA (20 cifrados iguales) & Distancia Hamming media $= 0{,}4997$ (ideal $0{,}5000$) & Pasa \\
+3. Entropía de Shannon (entrada 512 B de entropía 0) & $7{,}9966$ bits/byte (máximo $8{,}0000$) & Pasa \\
+4. Puntos de orden bajo X25519 y \texttt{suite\_id} uniforme & Rechazo constante-tiempo / vinculado en \texttt{0x01}--\texttt{0x03} & Corregido \\
+5. Auditoría de ruido en Plain-LWE & Actualizado $\mathrm{CBD}_3$ ($\sigma\approx 1{,}22$) $\to$ Frodo-640 CDT ($\sigma=2{,}8$) & Corregido \\
+6. Estrés DFR ($100$ encapsulaciones por esquema) & $0/100$ fallos MLWE, $0/100$ fallos QC-MDPC & Pasa \\
+7. Canal lateral temporal (40 ejecuciones válido vs.\ inválido) & MLWE: $0{,}91\times$; QC-MDPC: $0{,}60\times \to \mathbf{0{,}99\times}$ & Corregido \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Lecciones aprendidas de nuestros propios errores.}
+Compartimos abiertamente dos fallos reales corregidos durante el proceso: (i) nuestra primera versión del decodificador BGF de QC-MDPC salía antes al alcanzar síndrome cero ($0{,}60\times$ de ratio temporal), corregido a $\mathbf{0{,}99\times}$ con un bucle paralelo fijo de 5 iteraciones; y (ii) nuestro primer prototipo de \texttt{Plain-LWE} usaba ruido $\mathrm{CBD}_3$ ($\sigma \approx 1{,}225$), por debajo del Nivel~1 NIST, lo que se subsanó adoptando la tabla CDT oficial de FrodoKEM-640 sin ramas ($\sigma = 2{,}8$) manteniendo apenas $2{,}80$\,ms de encapsulación para toda la Suite~\texttt{0x02}.
+
+% ============================================================================
+\section{Limitaciones e Invitación Abierta a Estudiar su Viabilidad}
+% ============================================================================
+
+Reiteramos con honestidad que Opium-KEM es un prototipo de estudio y no una librería endurecida para producción crítica. Quedan abiertas tres líneas de mejora importantes:
+\begin{itemize}
+  \item \textbf{Canales laterales de microarquitectura:} aunque se eliminó la fuga temporal macroscópica, los accesos indexados por secretos en QC-MDPC en Rust puro no protegen frente a ataques locales de caché (\emph{Flush+Reload / Prime+Probe}) en CPUs compartidas; un despliegue en producción exigiría multiplicación dispersa mediante \emph{bitslicing} SIMD.
+  \item \textbf{Firmas de larga duración y aceleración NTT:} Merkle-WOTS+ debería evolucionar a hiperárboles (XMSS$^{\mathrm{MT}}$ / SLH-DSA) para identidades persistentes, y la multiplicación polinómica de Module-LWE puede acelerarse con NTT en tiempo constante.
+  \item \textbf{Verificación formal mecanizada:} aunque el combinador sigue~\cite{giacon2018,hhk2017}, una prueba mecanizada completa del protocolo ágil junto con el ratchet queda como trabajo futuro.
+\end{itemize}
+
+Con todas estas cartas sobre la mesa, presentamos Opium-KEM simplemente como una \textbf{invitación abierta a criptógrafos, estudiantes e ingenieros}: a revisar el código, poner a prueba el equilibrio entre seguridad y tamaño de transmisión (especialmente la Suite~\texttt{0x02} sin estructura combinada con el ratchet y la compresión en RAM), señalar cualquier debilidad que hayamos pasado por alto y estudiar juntos la viabilidad real de una criptografía post-cuántica multifamilia y cripto-ágil.
+
+\section*{Copyright y Licencia Académica}
+\noindent\textbf{Copyright \copyright{} 2026 Daniel Carballa Peón.} Este manuscrito y su material de investigación asociado se distribuyen bajo la licencia \textbf{Creative Commons Reconocimiento 4.0 Internacional (\href{https://creativecommons.org/licenses/by/4.0/deed.es}{CC BY 4.0})}. Cualquier investigador, docente o profesional puede compartir, estudiar, reproducir y adaptar esta obra, siempre que otorgue el reconocimiento y la cita correspondiente al autor (\emph{Daniel Carballa Peón, Opium-KEM, 2026}).
+
+\begin{thebibliography}{16}
+\bibitem{shor1994} P.~W. Shor, ``Algorithms for quantum computation: discrete logarithms and factoring,'' \emph{Proc. 35th IEEE FOCS}, pp.~124--134, 1994.
+\bibitem{grover1996} L.~K. Grover, ``A fast quantum mechanical algorithm for database search,'' \emph{Proc. 28th ACM STOC}, pp.~212--219, 1996.
+\bibitem{berlekamp1978} E.~Berlekamp, R.~McEliece, and H.~van Tilborg, ``On the inherent intractability of certain coding problems,'' \emph{IEEE Trans. Inf. Theory}, vol.~24, no.~3, pp.~384--386, 1978.
+\bibitem{langlois2015} A.~Langlois and D.~Stehl\'e, ``Worst-case to average-case reductions for module lattices,'' \emph{Designs, Codes and Cryptography}, vol.~75, no.~3, pp.~565--599, 2015.
+\bibitem{bos2016} J.~Bos et~al., ``Frodo: Take off the Ring! Practical, Quantum-Secure Key Exchange from LWE,'' \emph{ACM CCS 2016}, pp.~1006--1018, 2016.
+\bibitem{fips203} NIST, ``Module-Lattice-Based Key-Encapsulation Mechanism Standard (ML-KEM),'' \emph{FIPS PUB 203}, August 2024.
+\bibitem{bike2024} N.~Aragon et~al., ``BIKE: Bit Flipping Key Encapsulation,'' \emph{NIST PQC Round 4 Specification}, 2024.
+\bibitem{anthropic2026} Anthropic Research, ``Galactic quasi-polynomial quantum algorithms for integral and module lattices'' (y trabajos acompañantes en Lean~4 sobre retículos no estructurados), 30 de noviembre de 2026; evaluado por el Cryptography Incident Review Group (CIRG), diciembre de 2026.
+\bibitem{giacon2018} F.~Giacon, F.~Heuer, and B.~Poettering, ``KEM Combiners,'' \emph{PKC 2018}, LNCS 10769, pp.~190--218, Springer, 2018.
+\bibitem{fujisaki1999} E.~Fujisaki and T.~Okamoto, ``Secure Integration of Asymmetric and Symmetric Encryption Schemes,'' \emph{CRYPTO 1999}, LNCS 1666, pp.~537--554, 1999.
+\bibitem{hhk2017} D.~Hofheinz, K.~H\"ovelmanns, and E.~Kiltz, ``A Modular Analysis of the Fujisaki--Okamoto Transformation,'' \emph{TCC 2017}, LNCS 10677, pp.~341--371, Springer, 2017.
+\bibitem{bernstein2006} D.~J. Bernstein, ``Curve25519: New Diffie-Hellman Speed Records,'' \emph{PKC 2006}, LNCS 3958, pp.~207--228, 2006.
+\bibitem{castryck2018} W.~Castryck, T.~Lange, C.~Martindale, L.~Panny, and J.~Renes, ``CSIDH: An Efficient Post-Quantum Commutative Group Action,'' \emph{ASIACRYPT 2018}, LNCS 11274, pp.~395--427, 2018.
+\bibitem{costello2017} C.~Costello and H.~Hisil, ``A Simple and Compact Algorithm for SIDH with Arbitrary Degree Isogenies,'' \emph{ASIACRYPT 2017}, LNCS 10625, pp.~303--329, 2017.
+\bibitem{meyer2018} M.~Meyer and S.~Reith, ``A Faster Way to the CSIDH,'' \emph{INDOCRYPT 2018}, LNCS 11356, pp.~137--152, 2018.
+\bibitem{hulsing2013} A.~H\"ulsing, ``W-OTS+ -- Shorter Signatures for Hash-Based Signature Schemes,'' \emph{AFRICACRYPT 2013}, LNCS 7918, pp.~173--188, 2013.
+\end{thebibliography}
+
+\end{document}
